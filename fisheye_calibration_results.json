@@ -1,0 +1,44 @@
+{
+  "camera_matrix": [
+    [
+      3192.6424480840774,
+      0.0,
+      1922.9577097696726
+    ],
+    [
+      0.0,
+      3196.621999461077,
+      1096.2684040033325
+    ],
+    [
+      0.0,
+      0.0,
+      1.0
+    ]
+  ],
+  "distortion_coefficients": [
+    [
+      0.5632309640336144
+    ],
+    [
+      -0.6451240715577932
+    ],
+    [
+      0.965383345106791
+    ],
+    [
+      -2.1156944499519983
+    ]
+  ],
+  "calibration_error": 1.9171621104712742,
+  "model_type": "fisheye",
+  "chessboard_size": [
+    6,
+    9
+  ],
+  "square_size_mm": 25.0,
+  "num_frames": 17,
+  "calibration_date": "2025-07-20T13:37:31.354550",
+  "source_video": "video_calibration_frames/checkerb.MOV",
+  "notes": "fisheye calibration for extreme barrel distortion"
+}
