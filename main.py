@@ -5,8 +5,8 @@ import os
 import numpy as np
 
 from analysis import analyse_trajectory
-from detection import process_video
-from trimming import find_action, trim_video
+from detection import process_video, set_detection_method, get_detection_method, set_frisbee_color
+# Trimming removed - processing full video
 from overlay import create_overlay_video
 
 frisbee_diameter = 0.25 # m
@@ -21,50 +21,41 @@ framerate = 30
 
 synthetic_k = np.array([[fPixels, 0, 1920], [0, fPixels, 1440], [0, 0, 1]])
 
-def main(video_path, trim_mode=2):
+def main(video_path, detection_method="dual", frisbee_color="cyan"):
     """Process video through complete pipeline
     
     Args:
         video_path: Path to video file
-        trim_mode: 0=none, 1=loose, 2=balanced, 3=strict
+        detection_method: "dual" for dual method, "ellipse" for ellipse-only
+        frisbee_color: "cyan" or "pink"
     """
+    
+    # Set detection method and frisbee color
+    use_dual = detection_method.lower() in ["dual", "d", "both"]
+    set_detection_method(use_dual)
+    set_frisbee_color(frisbee_color)
     if not os.path.exists(video_path):
         print(f"Error: Video not found: {video_path}")
         return
     
-    mode_names = {0: "none", 1: "loose", 2: "balanced", 3: "strict"}
     print(f"Processing: {video_path}")
-    print(f"Trim mode: {trim_mode} ({mode_names[trim_mode]})")
     
     print("Detecting frisbee...")
     detections, map1, map2 = process_video(video_path)
-    detected = sum(1 for d in detections if d['pos_2d'])
+    detected = sum(1 for d in detections if d['pos_2d'] is not None)
     print(f"Detected in {detected}/{len(detections)} frames")
 
     print("Analysing path...")
     analyse_trajectory(detections, framerate, mass, airborne_threshold, frisbee_diameter, camera_angle, synthetic_k)
     
-    # Step 2: Find action and trim
-    print("Finding action sequence...")
-    start, end = find_action(detections, mode=trim_mode)
-    
-    if trim_mode == 0:  # none
-        print("No trimming - using full video")
-        trimmed_path = video_path  # Use original video
-        duration = len(detections) / 30  # Assume 30fps
-        trimmed_detections = detections
-    else:
-        print(f"Action: frames {start}-{end}")
-        trimmed_path = "trimmed.mp4"
-        duration = trim_video(video_path, trimmed_path, start, end)
-        trimmed_detections = detections[start:end+1]
-    
+    # Calculate duration
+    duration = len(detections) / framerate
     print(f"Duration: {duration:.2f} seconds")
     
-    # Step 3: Create overlay
+    # Create overlay for full video
     print("🎬 Creating overlay...")
     overlay_path = "final_output.mp4"
-    create_overlay_video(trimmed_path, overlay_path, trimmed_detections, map1, map2, synthetic_k, camera_angle, airborne_threshold)
+    create_overlay_video(video_path, overlay_path, detections, map1, map2, synthetic_k, camera_angle, airborne_threshold)
     print(f"Output: {overlay_path}")
     
     print("\nDone!")
@@ -72,34 +63,49 @@ def main(video_path, trim_mode=2):
 def show_help():
     """Show usage information"""
     print("Minimal Frisbee Tracker")
-    print("Usage: python main.py video.mp4 [trim_mode]")
+    print("Usage: python main.py video.mp4 [detection_method] [frisbee_color]")
     print()
-    print("Trim modes:")
-    print("  0 - No trimming, use full video")
-    print("  1 - Light trimming, keep most action")
-    print("  2 - Moderate trimming (default)")
-    print("  3 - Heavy trimming, only core action")
+    print("Detection methods:")
+    print("  dual    - Dual method: improved ellipse + edge detection (default)")
+    print("  ellipse - Ellipse-only: improved contour fitting only")
+    print()
+    print("Frisbee colors:")
+    print("  cyan - Cyan/turquoise frisbee (default)")
+    print("  pink - Pink/magenta frisbee")
     print()
     print("Examples:")
-    print("  python main.py video.mp4     # Default (mode 2)")
-    print("  python main.py video.mp4 0   # No trimming")
-    print("  python main.py video.mp4 3   # Strict trimming")
+    print("  python main.py video.mp4                # Default (dual, cyan)")
+    print("  python main.py video.mp4 ellipse        # Ellipse-only, cyan")
+    print("  python main.py video.mp4 dual cyan      # Dual method, cyan frisbee")
+    print("  python main.py video.mp4 dual pink      # Dual method, pink frisbee")
+    print("  python main.py video.mp4 ellipse pink   # Ellipse-only, pink frisbee")
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         show_help()
     elif len(sys.argv) == 2:
+        # Just video path
         main(sys.argv[1])
     elif len(sys.argv) == 3:
-        try:
-            trim_mode = int(sys.argv[2])
-            if trim_mode in [0, 1, 2, 3]:
-                main(sys.argv[1], trim_mode)
-            else:
-                print(f"Error: Invalid trim mode '{trim_mode}'. Use 0-3.")
-                show_help()
-        except ValueError:
-            print(f"Error: Trim mode must be a number 0-3")
+        # video + detection_method OR video + color
+        arg2 = sys.argv[2]
+        if arg2.lower() in ["dual", "ellipse", "d", "e"]:
+            # Detection method specified
+            main(sys.argv[1], detection_method=arg2)
+        elif arg2.lower() in ["cyan", "pink"]:
+            # Color specified
+            main(sys.argv[1], frisbee_color=arg2)
+        else:
+            print(f"Error: '{arg2}' is not a valid detection method or color.")
+            show_help()
+    elif len(sys.argv) == 4:
+        # video + detection_method + color
+        arg2, arg3 = sys.argv[2], sys.argv[3]
+        if arg2.lower() in ["dual", "ellipse", "d", "e"] and arg3.lower() in ["cyan", "pink"]:
+            main(sys.argv[1], detection_method=arg2, frisbee_color=arg3)
+        else:
+            print(f"Error: Expected detection_method + color. Got '{arg2}' + '{arg3}'.")
             show_help()
     else:
+        print(f"Error: Too many arguments ({len(sys.argv)-1} provided, expected 1-3).")
         show_help() 
