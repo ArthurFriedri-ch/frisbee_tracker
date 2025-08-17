@@ -1,105 +1,135 @@
-
+import json
 import sys
 import os
-
+import cv2
 import numpy as np
 
 from analysis import analyse_trajectory
-from detection import process_video
-from trimming import find_action, trim_video
-from overlay import create_overlay_video
+from detection import detect_frisbee
+from overlay import render_overlay
+from transformations import init_camera
 
-frisbee_diameter = 0.25 # m
-# Camera pitched down 16.5 degrees
-camera_angle = 16.5 # deg
-focal_length = 24 # mm
-fPixels = (6.8 * 3840) / 9.8
-mass = 0.130 # kg
-
+mass = 0.130  # kg
 airborne_threshold = 20
 framerate = 30
 
-synthetic_k = np.array([[fPixels, 0, 1920], [0, fPixels, 1440], [0, 0, 1]])
 
-def main(video_path, trim_mode=2):
-    """Process video through complete pipeline
-    
-    Args:
-        video_path: Path to video file
-        trim_mode: 0=none, 1=loose, 2=balanced, 3=strict
-    """
-    if not os.path.exists(video_path):
+statistics = {
+    'top_speed_last': 0,
+    'top_speed_best': 0,
+    'distance_last': 0,
+    'distance_best': 0,
+    'airtime_last': 0,
+    'airtime_best': 0,
+}
+
+def main(video_path, ):
+    global out
+    if video_path == "0" or video_path == "1" or video_path == "-1":
+        print("Real time mode with camera")
+    elif not os.path.exists(video_path):
         print(f"Error: Video not found: {video_path}")
         return
-    
-    mode_names = {0: "none", 1: "loose", 2: "balanced", 3: "strict"}
-    print(f"Processing: {video_path}")
-    print(f"Trim mode: {trim_mode} ({mode_names[trim_mode]})")
-    
-    print("Detecting frisbee...")
-    detections, map1, map2 = process_video(video_path)
-    detected = sum(1 for d in detections if d['pos_2d'])
-    print(f"Detected in {detected}/{len(detections)} frames")
 
-    print("Analysing path...")
-    analyse_trajectory(detections, framerate, mass, airborne_threshold, frisbee_diameter, camera_angle, synthetic_k)
-    
-    # Step 2: Find action and trim
-    print("Finding action sequence...")
-    start, end = find_action(detections, mode=trim_mode)
-    
-    if trim_mode == 0:  # none
-        print("No trimming - using full video")
-        trimmed_path = video_path  # Use original video
-        duration = len(detections) / 30  # Assume 30fps
-        trimmed_detections = detections
+    cap, map1, map2 = init_video(video_path)
+    detections = []
+    trajectory = []
+    frame_idx = 0
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        # Linearization
+        undistorted = cv2.remap(frame, map1, map2, interpolation=cv2.INTER_LINEAR)
+        # Per-frame Frisbee detection
+        center, area, ellipse = detect_frisbee(undistorted)
+        detections.append({
+            'frame': frame_idx,
+            'pos_2d': center,
+            'velocity_2d': None,
+            'acceleration_2d': None,
+            'impulse_2d': None,
+            'area': area,
+            'ellipse': ellipse,
+            'diameter_image': ellipse[1][0] if ellipse is not None else None,
+            'pos_3d': None,
+            'force': np.array([0, 0, 0]),
+            'acceleration': np.array([0, 0, 0]),
+            'velocity': np.array([0, 0, 0]),
+            'stable': False,
+            'airborne': False,
+            'prediction': None
+        })
+        trajectory.append(center)
+        # Interpret all detections up to now
+        analyse_trajectory(detections, framerate, mass, airborne_threshold)
+        # Render data
+        output_frame = render_overlay(undistorted, detections, airborne_threshold, frame_idx, trajectory)
+        # Display feed with interactivity
+        if video_path == "0" or video_path == "1" or video_path == "-1":
+            cv2.imshow('output', output_frame)
+            # Quit
+            if cv2.waitKey(10) & 0xFF == ord('q'):
+                break
+            # Reset session
+            elif cv2.waitKey(10) & 0xFF == ord('r'):
+                reset(detections)
+            # Frisbee flight has ended, update statistics
+            elif detections[-2]["airborne"] == True & detections[-1]["airborne"] == False:
+                update_statistics(detections)
+        else:
+            out.write(output_frame)
+        frame_idx += 1
+    # Teardown
+    cap.release()
+    if video_path == "0" or video_path == "1" or video_path == "-1":
+        cv2.destroyAllWindows()
     else:
-        print(f"Action: frames {start}-{end}")
-        trimmed_path = "trimmed.mp4"
-        duration = trim_video(video_path, trimmed_path, start, end)
-        trimmed_detections = detections[start:end+1]
-    
-    print(f"Duration: {duration:.2f} seconds")
-    
-    # Step 3: Create overlay
-    print("🎬 Creating overlay...")
-    overlay_path = "final_output.mp4"
-    create_overlay_video(trimmed_path, overlay_path, trimmed_detections, map1, map2, synthetic_k, camera_angle, airborne_threshold)
-    print(f"Output: {overlay_path}")
-    
-    print("\nDone!")
+        out.release()
+
+
+def init_video(video_path):
+    global out
+    cap = cv2.VideoCapture(video_path)
+    with open("calibration_final.json", "r") as f:
+        calib_data = json.load(f)
+    frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+    frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    camera_matrix = np.array(calib_data["camera_matrix"])
+    dist_coeffs = np.array(calib_data["distortion_coefficients"])
+    init_camera(camera_matrix)
+    new_camera_matrix, roi = cv2.getOptimalNewCameraMatrix(camera_matrix, dist_coeffs,
+                                                           (frame_width, frame_height), 1)
+    map1, map2 = cv2.initUndistortRectifyMap(
+        camera_matrix, dist_coeffs, np.eye(3, dtype=np.float64),
+        new_camera_matrix, (frame_width, frame_height),
+        cv2.CV_16SC2
+    )
+
+    if not (video_path == "0" or video_path == "1" or video_path == "-1"):
+        fps = int(cap.get(cv2.CAP_PROP_FPS))
+        width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+        out = cv2.VideoWriter("final_output.mp4", fourcc, fps, (width, height))
+    return cap, map1, map2
+
 
 def show_help():
     """Show usage information"""
-    print("Minimal Frisbee Tracker")
     print("Usage: python main.py video.mp4 [trim_mode]")
-    print()
-    print("Trim modes:")
-    print("  0 - No trimming, use full video")
-    print("  1 - Light trimming, keep most action")
-    print("  2 - Moderate trimming (default)")
-    print("  3 - Heavy trimming, only core action")
-    print()
-    print("Examples:")
-    print("  python main.py video.mp4     # Default (mode 2)")
-    print("  python main.py video.mp4 0   # No trimming")
-    print("  python main.py video.mp4 3   # Strict trimming")
+
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        show_help()
-    elif len(sys.argv) == 2:
+    if len(sys.argv) == 2:
         main(sys.argv[1])
-    elif len(sys.argv) == 3:
-        try:
-            trim_mode = int(sys.argv[2])
-            if trim_mode in [0, 1, 2, 3]:
-                main(sys.argv[1], trim_mode)
-            else:
-                print(f"Error: Invalid trim mode '{trim_mode}'. Use 0-3.")
-                show_help()
-        except ValueError:
-            print(f"Error: Trim mode must be a number 0-3")
-            show_help()
     else:
-        show_help() 
+        show_help()
+
+
+def reset(detections):
+    detections = []
+
+
+def update_statistics(detections):
+    print("Updating statistics")
