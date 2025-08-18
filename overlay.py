@@ -7,7 +7,8 @@ debug_2D = True
 debug_3D = True
 show_statistics = True
 
-def render_overlay(frame, detections, threshold, frame_idx, trajectory):
+
+def render_overlay(frame, detections, threshold, frame_idx, trajectory, ui_scale = 1.0):
     detection = detections[-1]
 
     # Draw trajectory (2D)
@@ -30,65 +31,85 @@ def render_overlay(frame, detections, threshold, frame_idx, trajectory):
                               detection["prediction"][2](t_values)], axis=1)
         points_3d_cam = np.array([p for p in points_3d])
         # Project to 2D
-        projected = transformations.world_to_cam(points_3d_cam)  # shape: (3, 100)
-        projected[:2] /= projected[2]  # normalize by z
-
-        points_2d = projected[:2].T  # shape: (100, 2)
+        points_2d = []
+        for pt in points_3d:
+            pc = transformations.world_to_cam(pt)
+            # normalize by z
+            pc[:2] /= pc[2]
+            points_2d.append(pc[:2])
+        points_2d = np.array(points_2d)
 
         for pt in points_2d.astype(int):
             cv2.circle(frame, tuple(pt), radius=3, color=(0, 255, 255), thickness=-1)
 
     # Add info text
     info1 = f"Frame {frame_idx}"
+    base_font_scale = 1.5
+    base_thickness = 2
+    line_spacing = int(60 * ui_scale)  # spacing between lines
+
+    # --- Helper function to draw text ---
+    def draw_text(frame, text, x, y, color=(255, 255, 255)):
+        cv2.putText(frame, text, (x, y),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    base_font_scale * ui_scale,
+                    color,
+                    int(base_thickness))
+
     if debug_2D:
-        cv2.putText(frame, info1, (10, 60),
-                    cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['area']:
-            info2 = f" | Area: {detection['area']:.0f}"
-            cv2.putText(frame, info2, (10, 120),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['pos_2d'] is not None:
-            info3 = f" | Pos 2D (m): {round(detection['pos_2d'][0], 2)}, {round(detection['pos_2d'][1], 2)} "
-            cv2.putText(frame, info3, (10, 180),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['velocity_2d'] is not None:
-            info4 = f" | Velocity 2D (m): {round(detection['velocity_2d'][0], 2)}, {round(detection['velocity_2d'][1], 2)} "
-            cv2.putText(frame, info4, (10, 240),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['acceleration_2d'] is not None:
-            info5 = f" | Acceleration 2D (m): {round(detection['acceleration_2d'][0], 2)}, {round(detection['acceleration_2d'][1], 2)} "
-            info5 += str(round(np.linalg.norm(detection["acceleration_2d"]), 2))
-            cv2.putText(frame, info5, (10, 300),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['impulse_2d'] is not None:
-            info6 = f" | Jerk 2D (m): {round(detection['impulse_2d'][0], 2)}, {round(detection['impulse_2d'][1], 2)} "
-            info6 += str(round(np.linalg.norm(detection["impulse_2d"]), 2))
-            cv2.putText(frame, info6, (10, 360),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 0, 255), 2)
+        y = line_spacing
+        draw_text(frame, info1, 10, y)
+        if detection.get('area') is not None:
+            y += line_spacing
+            draw_text(frame, f"Area: {detection['area']:.0f}", 10, y)
+        if detection.get('pos_2d') is not None:
+            y += line_spacing
+            draw_text(frame, f"Pos 2D (m): {detection['pos_2d'][0]:.2f}, {detection['pos_2d'][1]:.2f}", 10, y)
+        if detection.get('velocity_2d') is not None:
+            y += line_spacing
+            draw_text(frame, f"Velocity 2D (m): {detection['velocity_2d'][0]:.2f}, {detection['velocity_2d'][1]:.2f}",
+                      10, y)
+        if detection.get('acceleration_2d') is not None:
+            y += line_spacing
+            acc_norm = np.linalg.norm(detection['acceleration_2d'])
+            draw_text(frame,
+                      f"Acceleration 2D (m): {detection['acceleration_2d'][0]:.2f}, {detection['acceleration_2d'][1]:.2f} | Norm: {acc_norm:.2f}",
+                      10, y)
+        if detection.get('impulse_2d') is not None:
+            y += line_spacing
+            jerk_norm = np.linalg.norm(detection['impulse_2d'])
+            draw_text(frame,
+                      f"Jerk 2D (m): {detection['impulse_2d'][0]:.2f}, {detection['impulse_2d'][1]:.2f} | Norm: {jerk_norm:.2f}",
+                      10, y, color=(255, 0, 255))
     if debug_3D:
-        if detection['pos_3d'] is not None:
-            info7 = f" | Pos 3D (m): {round(detection['pos_3d'][0], 2)}, {round(detection['pos_3d'][1], 2)}, {round(detection['pos_3d'][2], 2)} "
-            cv2.putText(frame, info7, (10, 480),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['velocity'] is not None:
-            info8 = f" | Velocity 3D (m/s): {round(detection['velocity'][0], 2)}, {round(detection['velocity'][1], 2)}, {round(detection['velocity'][2], 2)} "
-            info8 += str(round(np.linalg.norm(detection["velocity"]), 2))
-            cv2.putText(frame, info8, (10, 540),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['acceleration'] is not None:
-            info9 = f" | Acceleration 3D (m/s^2): {round(detection['acceleration'][0], 2)}, {round(detection['acceleration'][1], 2)}, {round(detection['acceleration'][2], 2)} "
-            info9 += str(round(np.linalg.norm(detection["acceleration"]), 2))
-            cv2.putText(frame, info9, (10, 600),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-        if detection['force'] is not None:
-            info10 = f" | Force (n): {round(detection['force'][0], 2)}, {round(detection['force'][1], 2)}, {round(detection['force'][2], 2)} "
-            info10 += str(round(np.linalg.norm(detection["force"]), 2))
-            cv2.putText(frame, info10, (10, 660),
-                        cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
-    cv2.putText(frame, "Stable trajectory" if detection['stable'] else "instable"
-                , (10, 780), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 0) if detection['stable'] else (0, 0, 255), 2)
-    cv2.putText(frame, "Airborne!" if detection['airborne'] else "Not Airborne"
-                , (10, 840), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 0, 255) if detection['airborne'] else (0, 0, 255), 2)
-    cv2.putText(frame, f"Stability threshold (Jerk): {threshold}"
-                , (10, 900), cv2.FONT_HERSHEY_SIMPLEX, 1.5, (255, 255, 255), 2)
+        y = int(480 * ui_scale)
+        if detection.get('pos_3d') is not None:
+            draw_text(frame,
+                      f"Pos 3D (m): {detection['pos_3d'][0]:.2f}, {detection['pos_3d'][1]:.2f}, {detection['pos_3d'][2]:.2f}",
+                      10, y)
+        if detection.get('velocity') is not None:
+            y += line_spacing
+            vel_norm = np.linalg.norm(detection['velocity'])
+            draw_text(frame,
+                      f"Velocity 3D (m/s): {detection['velocity'][0]:.2f}, {detection['velocity'][1]:.2f}, {detection['velocity'][2]:.2f} | Norm: {vel_norm:.2f}",
+                      10, y)
+        if detection.get('acceleration') is not None:
+            y += line_spacing
+            acc_norm = np.linalg.norm(detection['acceleration'])
+            draw_text(frame,
+                      f"Acceleration 3D (m/s²): {detection['acceleration'][0]:.2f}, {detection['acceleration'][1]:.2f}, {detection['acceleration'][2]:.2f} | Norm: {acc_norm:.2f}",
+                      10, y)
+        if detection.get('force') is not None:
+            y += line_spacing
+            force_norm = np.linalg.norm(detection['force'])
+            draw_text(frame,
+                      f"Force (N): {detection['force'][0]:.2f}, {detection['force'][1]:.2f}, {detection['force'][2]:.2f} | Norm: {force_norm:.2f}",
+                      10, y)
+    draw_text(frame, "Stable trajectory" if detection['stable'] else "Instable",
+              10, int(780 * ui_scale),
+              color=(255, 255, 0) if detection['stable'] else (0, 0, 255))
+    draw_text(frame, "Airborne!" if detection['airborne'] else "Not Airborne",
+              10, int(840 * ui_scale),
+              color=(255, 0, 255) if detection['airborne'] else (0, 0, 255))
+    draw_text(frame, f"Stability threshold (Jerk): {threshold}", 10, int(900 * ui_scale))
     return frame

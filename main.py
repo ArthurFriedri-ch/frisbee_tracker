@@ -1,6 +1,8 @@
 import json
 import sys
 import os
+import time
+
 import cv2
 import numpy as np
 
@@ -35,6 +37,8 @@ def main(video_path, ):
     detections = []
     trajectory = []
     frame_idx = 0
+    start_time = time.time()
+    last_report_time = start_time
     while True:
         ret, frame = cap.read()
         if not ret:
@@ -60,25 +64,34 @@ def main(video_path, ):
             'airborne': False,
             'prediction': None
         })
-        trajectory.append(center)
         # Interpret all detections up to now
         analyse_trajectory(detections, framerate, mass, airborne_threshold)
+        trajectory.append(detections[-1]["pos_2d"])
         # Render data
-        output_frame = render_overlay(undistorted, detections, airborne_threshold, frame_idx, trajectory)
+        output_frame = render_overlay(undistorted, detections, airborne_threshold, frame_idx, trajectory, cap.get(cv2.CAP_PROP_FRAME_WIDTH) / 3920)
         # Display feed with interactivity
         if video_path == "0" or video_path == "1" or video_path == "-1":
             cv2.imshow('output', output_frame)
             # Quit
-            if cv2.waitKey(10) & 0xFF == ord('q'):
+            if cv2.waitKey(1) & 0xFF == ord('q'):
                 break
             # Reset session
-            elif cv2.waitKey(10) & 0xFF == ord('r'):
-                reset(detections)
+            elif cv2.waitKey(1) & 0xFF == ord('r'):
+                detections = []
+                trajectory = []
+                frame_idx = 0
             # Frisbee flight has ended, update statistics
-            elif detections[-2]["airborne"] == True & detections[-1]["airborne"] == False:
-                update_statistics(detections)
+            # if len(detections) > 2:
+            #     if detections[-2]["airborne"] == True & detections[-1]["airborne"] == False:
+                    # update_statistics(detections)
         else:
             out.write(output_frame)
+
+        if frame_idx % 30 == 0 and frame_idx > 0:
+            elapsed = time.time() - last_report_time
+            total_elapsed = time.time() - start_time
+            print(f"[Frame {frame_idx}] +{elapsed:.2f}s since last report, total {total_elapsed:.2f}s")
+            last_report_time = time.time()
         frame_idx += 1
     # Teardown
     cap.release()
@@ -87,10 +100,20 @@ def main(video_path, ):
     else:
         out.release()
 
+    total_time = time.time() - start_time
+    print(f"\nProcessing finished.")
+    print(f"Total frames: {frame_idx}")
+    print(f"Total time: {total_time:.2f}s")
+    if frame_idx > 0:
+        print(f"Average per frame: {total_time / frame_idx:.4f}s")
+
 
 def init_video(video_path):
     global out
-    cap = cv2.VideoCapture(video_path)
+    if video_path.isdigit():
+        cap = cv2.VideoCapture(int(video_path))
+    else:
+        cap = cv2.VideoCapture(video_path)
     with open("calibration_final.json", "r") as f:
         calib_data = json.load(f)
     frame_width = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -127,9 +150,5 @@ if __name__ == "__main__":
         show_help()
 
 
-def reset(detections):
-    detections = []
-
-
-def update_statistics(detections):
-    print("Updating statistics")
+# def update_statistics(detections):
+#     print("Updating statistics")

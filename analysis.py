@@ -50,7 +50,7 @@ def analyse_trajectory(detections, framerate, mass, airborne_threshold):
     analyse_3d(detections, framerate, mass)
 
 
-def analyse_2d(detections, airborne_threshold, history=10, outlier_z=3.0):
+def analyse_2d(detections, airborne_threshold, history=5, outlier_z=3.0):
     """
     Update only the most recent detection in-place.
     Uses a sliding history window to detect outliers and interpolate.
@@ -60,7 +60,7 @@ def analyse_2d(detections, airborne_threshold, history=10, outlier_z=3.0):
 
     # Take only the last `history` detections
     recent_detections = detections[-history:]
-    current = detections[-1]   # only update this one
+    current = detections[-1]
 
     points = np.array([
         d['pos_2d'] if d['pos_2d'] is not None else [np.nan, np.nan]
@@ -172,16 +172,19 @@ def analyse_3d(detections, framerate, mass):
             detection["force"] = None
             detection["stable"] = False
 
-        # if detection["airborne"]:
-        #     airborne_detections.append(detection["pos_3d"])
-        # if len(airborne_detections) > 5:
-        #     # Savitzky-Golay smoothing
-        #     airborne_detections_smoothed = smooth_3d(airborne_detections)
-        #     detection["prediction"] = predict_trajectory_polynomial(airborne_detections_smoothed, framerate)
-    # print("airborne_detections:", len(airborne_detections))
+        if detection["stable"]:
+            airborne_detections.append(detection["pos_3d"])
+            if len(airborne_detections) > 5:
+                # Savitzky-Golay smoothing
+                airborne_detections_smoothed = smooth_3d(airborne_detections)
+                detection["prediction"] = predict_trajectory_polynomial(airborne_detections_smoothed, framerate)
+        elif not detection["stable"]:
+            if len(detections) > 1:
+                if detections[-1]["stable"]:
+                    airborne_detections = []
 
 
-def smooth_3d(points, window_length=7, polyorder=2):
+def smooth_3d(points, window_length=5, polyorder=2):
     points = np.asarray(points)
     smoothed = np.zeros_like(points)
     for i in range(3):
