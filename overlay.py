@@ -24,22 +24,27 @@ def render_overlay(frame, detections, threshold, frame_idx, trajectory, ui_scale
     cv2.circle(frame, detection['pos_2d'], 8, (0, 0, 255), -1)
     cv2.circle(frame, detection['pos_2d'], 12, (255, 255, 255), 2)
 
-    # Draw predicted trajectory
     t_values = np.linspace(0, 3, num=200)
     if detection["prediction"] is not None:
-        points_3d = np.stack([detection["prediction"][0](t_values), detection["prediction"][1](t_values),
-                              detection["prediction"][2](t_values)], axis=1)
-        points_3d_cam = np.array([p for p in points_3d])
-        # Project to 2D
+        # Evaluate 3D trajectory in world coordinates
+        points_3d = np.stack([
+            detection["prediction"][0](t_values),
+            detection["prediction"][1](t_values),
+            detection["prediction"][2](t_values)
+        ], axis=1)
+
         points_2d = []
         for pt in points_3d:
-            pc = transformations.world_to_cam(pt)
-            # normalize by z
-            pc[:2] /= pc[2]
-            points_2d.append(pc[:2])
-        points_2d = np.array(points_2d)
+            # Transform world -> camera
+            pc = transformations.world_to_cam(pt)  # shape (3,)
+            # Project to 2D using intrinsics
+            uvw = transformations.K @ pc
+            u, v = uvw[0] / uvw[2], uvw[1] / uvw[2]
+            points_2d.append([u, v])
 
-        for pt in points_2d.astype(int):
+        points_2d = np.array(points_2d).astype(int)
+
+        for pt in points_2d:
             cv2.circle(frame, tuple(pt), radius=3, color=(0, 255, 255), thickness=-1)
 
     # Add info text
@@ -112,4 +117,5 @@ def render_overlay(frame, detections, threshold, frame_idx, trajectory, ui_scale
               10, int(840 * ui_scale),
               color=(255, 0, 255) if detection['airborne'] else (0, 0, 255))
     draw_text(frame, f"Stability threshold (Jerk): {threshold}", 10, int(900 * ui_scale))
+
     return frame

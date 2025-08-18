@@ -14,16 +14,6 @@ mass = 0.130  # kg
 airborne_threshold = 20
 framerate = 30
 
-
-statistics = {
-    'top_speed_last': 0,
-    'top_speed_best': 0,
-    'distance_last': 0,
-    'distance_best': 0,
-    'airtime_last': 0,
-    'airtime_best': 0,
-}
-
 def main(video_path, ):
     global out
     if video_path == "0" or video_path == "1" or video_path == "-1":
@@ -38,6 +28,15 @@ def main(video_path, ):
     frame_idx = 0
     start_time = time.time()
     last_report_time = start_time
+    airborne_detections = []
+    statistics = {
+        'top_speed_last': 0,
+        'top_speed_best': 0,
+        'distance_last': 0,
+        'distance_best': 0,
+        'airtime_last': 0,
+        'airtime_best': 0,
+    }
     while True:
         ret, frame = cap.read()
         if not ret:
@@ -64,7 +63,7 @@ def main(video_path, ):
             'prediction': None
         })
         # Interpret all detections up to now
-        analyse_trajectory(detections, framerate, mass, airborne_threshold)
+        analyse_trajectory(detections, airborne_detections, statistics, framerate, mass, airborne_threshold)
         trajectory.append(detections[-1]["pos_2d"])
         # Render data
         output_frame = render_overlay(undistorted, detections, airborne_threshold, frame_idx, trajectory, cap.get(cv2.CAP_PROP_FRAME_WIDTH) / 3920)

@@ -42,12 +42,12 @@ from transformations import frisbee_center_world
 #         if index > 2:
 #             detection["impulse_2d"] = (detection["acceleration_2d"] - prev["acceleration_2d"])
 
-def analyse_trajectory(detections, framerate, mass, airborne_threshold):
+def analyse_trajectory(detections, airborne_detections, statistics, framerate, mass, airborne_threshold):
     analyse_2d(detections, airborne_threshold)
     if detections[-1]["pos_2d"] is not None:
         detections[-1]["pos_3d"] = frisbee_center_world(detections[-1]["pos_2d"][0], detections[-1]["pos_2d"][1], detections[-1]["diameter_image"])
     set_airborne(detections)
-    analyse_3d(detections, framerate, mass)
+    analyse_3d_frame(detections[-1], airborne_detections, statistics, framerate, mass)
 
 
 def analyse_2d(detections, airborne_threshold, history=5, outlier_z=3.0):
@@ -113,6 +113,7 @@ def analyse_2d(detections, airborne_threshold, history=5, outlier_z=3.0):
         if prev3.get("acceleration_2d") is not None and current.get("acceleration_2d") is not None:
             current["impulse_2d"] = current["acceleration_2d"] - prev3["acceleration_2d"]
             current["stable"] = np.linalg.norm(current["impulse_2d"]) < airborne_threshold
+            current["airborne"] = np.linalg.norm(current["impulse_2d"]) < airborne_threshold
 
     return detections
 
@@ -147,44 +148,54 @@ def set_airborne(detections):
     return detections
 
 
-def analyse_3d(detections, framerate, mass):
+def analyse_3d_frame(detection, airborne_detections, statistics, framerate, mass, window_length=7, polyorder=2):
     dt = 1 / framerate
-    airborne_detections = []
 
-    for index, detection in enumerate(detections):
-        if index == 0:
-            continue  # need at least two frames to calculate velocity
-        prev = detections[index - 1]
-        if detection["pos_3d"] is not None and prev["pos_3d"] is not None:
-            detection["velocity"] = (detection["pos_3d"] - prev["pos_3d"]) / dt
+    # Initialize outputs
+    detection["velocity"] = None
+    detection["acceleration"] = None
+    detection["force"] = None
+    detection["prediction"] = None
+    detection["stable"] = False
 
-            if "velocity" in prev and prev["velocity"] is not None:
-                detection["acceleration"] = (detection["velocity"] - prev["velocity"]) / dt
-                detection["force"] = mass * detection["acceleration"]
-            else:
-                detection["acceleration"] = None
-                detection["force"] = None
-                detection["stable"] = False
+    if detection["airborne"] and detection["pos_3d"] is not None:
+        # Add current position to buffer
+        airborne_detections.append(detection["pos_3d"])
 
-        else:
-            detection["velocity"] = None
-            detection["acceleration"] = None
-            detection["force"] = None
-            detection["stable"] = False
+        # Only smooth if we have enough points
+        if len(airborne_detections) >= window_length:
+            # Convert to numpy array
+            pos_array = np.stack(airborne_detections)
 
-        if detection["stable"]:
-            airborne_detections.append(detection["pos_3d"])
-            if len(airborne_detections) > 5:
-                # Savitzky-Golay smoothing
-                airborne_detections_smoothed = smooth_3d(airborne_detections)
-                detection["prediction"] = predict_trajectory_polynomial(airborne_detections_smoothed, framerate)
-        elif not detection["stable"]:
-            if len(detections) > 1:
-                if detections[-1]["stable"]:
-                    airborne_detections = []
+            # Apply Savitzky-Golay smoothing along each axis
+            smoothed = np.zeros_like(pos_array)
+            velocities = np.zeros_like(pos_array)
+            accelerations = np.zeros_like(pos_array)
+            for i in range(3):  # x, y, z
+                smoothed[:, i] = savgol_filter(pos_array[:, i], window_length, polyorder)
+                # First derivative = velocity
+                velocities[:, i] = savgol_filter(pos_array[:, i], window_length, polyorder, deriv=1)
+                # Second derivative = acceleration
+                accelerations[:, i] = savgol_filter(pos_array[:, i], window_length, polyorder, deriv=2)
+            # Update detection with last smoothed values
+            detection["velocity"] = velocities[-1]
+            detection["acceleration"] = accelerations[-1]
+            detection["force"] = mass * detection["acceleration"]
+            detection["stable"] = True
+
+            # Optional: predict trajectory using smoothed positions
+            detection["prediction"] = predict_trajectory_polynomial(smoothed, framerate)
+            if detection["prediction"] is not None:
+                print("prediction!")
+
+    else:
+        # Frisbee not airborne → reset buffer
+        airborne_detections.clear()
+
+    return detection, airborne_detections
 
 
-def smooth_3d(points, window_length=5, polyorder=2):
+def smooth_3d(points, window_length=7, polyorder=2):
     points = np.asarray(points)
     smoothed = np.zeros_like(points)
     for i in range(3):
