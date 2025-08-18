@@ -56,20 +56,20 @@ def render_overlay(frame, detections, threshold, frame_idx, trajectory):
             # Skip invalid center
             pass
 
-    # Draw predicted trajectory
-    t_values = np.linspace(0, 3, num=200)
-    if detection["prediction"] is not None:
-        points_3d = np.stack([detection["prediction"][0](t_values), detection["prediction"][1](t_values),
-                              detection["prediction"][2](t_values)], axis=1)
-        points_3d_cam = np.array([p for p in points_3d])
-        # Project to 2D
-        projected = transformations.world_to_cam(points_3d_cam)  # shape: (3, 100)
-        projected[:2] /= projected[2]  # normalize by z
+    # Draw predicted trajectory (temporarily disabled due to transformation matrix issues)
+    # t_values = np.linspace(0, 3, num=200)
+    # if detection["prediction"] is not None:
+    #     points_3d = np.stack([detection["prediction"][0](t_values), detection["prediction"][1](t_values),
+    #                           detection["prediction"][2](t_values)], axis=1)
+    #     points_3d_cam = np.array([p for p in points_3d])
+    #     # Project to 2D
+    #     projected = transformations.world_to_cam(points_3d_cam)  # shape: (3, 100)
+    #     projected[:2] /= projected[2]  # normalize by z
 
-        points_2d = projected[:2].T  # shape: (100, 2)
+    #     points_2d = projected[:2].T  # shape: (100, 2)
 
-        for pt in points_2d.astype(int):
-            cv2.circle(frame, tuple(pt), radius=3, color=(0, 255, 255), thickness=-1)
+    #     for pt in points_2d.astype(int):
+    #         cv2.circle(frame, tuple(pt), radius=3, color=(0, 255, 255), thickness=-1)
 
     # Add info text
     info1 = f"Frame {frame_idx}"

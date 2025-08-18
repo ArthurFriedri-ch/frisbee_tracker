@@ -93,8 +93,8 @@ def create_color_mask(frame):
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
     mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
     
-    # Apply all color ranges
-    for lower, upper in CYAN_RANGES:
+    # Apply all color ranges from the active color setting
+    for lower, upper in ACTIVE_COLOR_RANGES:
         mask |= cv2.inRange(hsv, np.array(lower), np.array(upper))
     
     # Morphological cleanup
