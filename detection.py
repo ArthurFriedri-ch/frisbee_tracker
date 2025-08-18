@@ -34,8 +34,12 @@ ACTIVE_COLOR_RANGES = CYAN_RANGES
 USE_DUAL_METHOD = True
 
 # Edge-on frisbee thresholds
-EDGE_ASPECT_RATIO = 4.0  # Consider edge-on if aspect ratio > 4
+FRISBEE_ASPECT_RATIO = 7.0  # Standard frisbee: 175mm diameter / 25mm thickness ≈ 7:1
+EDGE_TOLERANCE = 0.2  # 20% tolerance for edge detection
 MIN_CONTOUR_AREA = 200   # Minimum area for valid detection
+
+# Track which method was actually used for the last detection
+LAST_ACTUAL_METHOD = "ellipse"
 
 
 def set_detection_method(use_dual=True):
@@ -74,6 +78,16 @@ def get_frisbee_color():
     return FRISBEE_COLOR
 
 
+def get_active_color_ranges():
+    """Get the currently active color ranges for HSV mask visualization"""
+    return ACTIVE_COLOR_RANGES
+
+
+def get_last_actual_method():
+    """Get the last detection method that was actually used"""
+    return LAST_ACTUAL_METHOD
+
+
 def create_color_mask(frame):
     """Create color mask with morphological cleanup"""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
@@ -91,141 +105,91 @@ def create_color_mask(frame):
     return mask
 
 
-def fit_ellipse_adaptive(mask, contour):
-    """Fit ellipse with adaptive optimization for flat frisbees"""
-    if contour is None or len(contour) < 5:
-        return None
+def detect_frisbee(frame):
+    """Main detection function - returns (center, area, ellipse) for compatibility"""
+    method = "ellipse"  # Default method
     
-    # Get convex hull for better coverage
-    hull = cv2.convexHull(contour)
-    if len(hull) < 5:
-        return None
-    
-    # Initial ellipse fit
-    try:
-        ellipse = cv2.fitEllipse(hull)
-        (cx, cy), (width, height), angle = ellipse
-    except:
-        return None
-    
-    # Calculate aspect ratio
-    aspect_ratio = max(width, height) / min(width, height)
-    
-    # If flat frisbee (high aspect ratio), optimize width coverage
-    if aspect_ratio > EDGE_ASPECT_RATIO:
-        # Use dilated mask to ensure full width
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 3))
-        dilated = cv2.dilate(mask, kernel, iterations=1)
-        
-        # Find contours on dilated mask
-        contours, _ = cv2.findContours(dilated, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        if contours:
-            largest = max(contours, key=cv2.contourArea)
-            if len(largest) >= 5:
-                try:
-                    # Refit ellipse on dilated contour
-                    ellipse_dilated = cv2.fitEllipse(largest)
-                    (cx2, cy2), (w2, h2), angle2 = ellipse_dilated
-                    
-                    # Keep the larger width to ensure full coverage
-                    if w2 > width or h2 > height:
-                        width = max(width, w2)
-                        height = max(height, h2)
-                        ellipse = ((cx, cy), (width, height), angle)
-                except:
-                    pass
-    
-    return ellipse
-
-
-def detect_frisbee_simple(frame):
-    """Simple unified frisbee detection"""
     # Create mask
     mask = create_color_mask(frame)
     
     # Find contours
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     if not contours:
-        return None, None, "none"
+        return None, None, None
     
     # Get largest contour
     largest = max(contours, key=cv2.contourArea)
     if cv2.contourArea(largest) < MIN_CONTOUR_AREA:
-        return None, None, "too_small"
+        return None, None, None
     
     # Calculate center
     M = cv2.moments(largest)
     if M["m00"] == 0:
-        return None, None, "no_moment"
+        return None, None, None
     center = (int(M["m10"] / M["m00"]), int(M["m01"] / M["m00"]))
     
-    # Fit adaptive ellipse
-    ellipse = fit_ellipse_adaptive(mask, largest)
-    if ellipse is None:
-        return None, None, "fit_failed"
-    
-    # Determine method based on aspect ratio
-    _, (w, h), _ = ellipse
-    aspect_ratio = max(w, h) / min(w, h)
-    method = "edge" if aspect_ratio > EDGE_ASPECT_RATIO else "contour"
-    
-    return center, ellipse, method
-
-
-def detect_frisbee_edge_optimized(frame):
-    """Specialized edge-on detection using line scanning"""
-    mask = create_color_mask(frame)
-    
-    # Find contours
-    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    if not contours:
-        return None, None, "none"
-    
-    largest = max(contours, key=cv2.contourArea)
-    if cv2.contourArea(largest) < MIN_CONTOUR_AREA:
-        return None, None, "too_small"
-    
-    # Get bounding rectangle for initial estimate
-    rect = cv2.minAreaRect(largest)
-    (cx, cy), (w, h), angle = rect
-    
-    # Ensure width > height
-    if h > w:
-        w, h = h, w
-        angle += 90
-    
-    # Create ellipse from rectangle (good for edge-on)
-    ellipse = ((cx, cy), (w, h), angle)
-    
-    return (int(cx), int(cy)), ellipse, "edge_scan"
-
-
-def detect_frisbee(frame):
-    """Main detection function"""
     if not USE_DUAL_METHOD:
-        # Simple ellipse-only method
-        return detect_frisbee_simple(frame)
+        # Ellipse-only method
+        try:
+            ellipse = cv2.fitEllipse(largest)
+            method = "ellipse"
+        except:
+            return None, None, None
+    else:
+        # Dual method: try ellipse first, then edges if needed
+        try:
+            ellipse = cv2.fitEllipse(largest)
+            method = "ellipse"
+        except:
+            ellipse = None
+            method = "ellipse"
+        
+        # If ellipse method succeeded, check if we should try edge method
+        if ellipse:
+            _, (w, h), _ = ellipse
+            aspect_ratio = max(w, h) / min(w, h)
+            
+            # Check if aspect ratio is close to frisbee's expected ratio (edge-on view)
+            # Standard frisbee: 175mm diameter / 25mm thickness ≈ 7:1
+            expected_ratio = FRISBEE_ASPECT_RATIO
+            tolerance = expected_ratio * EDGE_TOLERANCE
+            
+            if abs(aspect_ratio - expected_ratio) <= tolerance:
+                # Aspect ratio suggests edge-on view, try edge method
+                try:
+                    rect = cv2.minAreaRect(largest)
+                    (cx, cy), (w_rect, h_rect), angle = rect
+                    
+                    # Ensure width > height
+                    if h_rect > w_rect:
+                        w_rect, h_rect = h_rect, w_rect
+                        angle += 90
+                    
+                    # Create ellipse from rectangle
+                    ellipse_rect = ((cx, cy), (w_rect, h_rect), angle)
+                    
+                    # For edge-on frisbees, prefer the edge method as it's more accurate
+                    # The edge method gives better shape representation for tilted frisbees
+                    ellipse = ellipse_rect
+                    method = "edges"
+                except Exception as e:
+                    # If edge method fails, keep the ellipse result
+                    pass
     
-    # Try simple detection first
-    center, ellipse, method = detect_frisbee_simple(frame)
+    # Track which method was actually used
+    global LAST_ACTUAL_METHOD
+    LAST_ACTUAL_METHOD = method
     
-    # If detected as edge-on, try specialized method
-    if center and ellipse and method == "edge":
-        center_e, ellipse_e, method_e = detect_frisbee_edge_optimized(frame)
-        if center_e and ellipse_e:
-            # Use edge method if it gives larger width
-            _, (w1, h1), _ = ellipse
-            _, (w2, h2), _ = ellipse_e
-            if max(w2, h2) > max(w1, h1):
-                return center_e, ellipse_e, "edge_optimized"
+    # Calculate area from ellipse
+    area = None
+    if ellipse:
+        try:
+            _, (width, height), _ = ellipse
+            area = int((width * height * np.pi) / 4)
+        except:
+            area = None
     
-    return center, ellipse, method
-
-
-def detect_frisbee_legacy(frame):
-    """Legacy function for compatibility"""
-    center, ellipse, method = detect_frisbee(frame)
-    return center, ellipse
+    return center, area, ellipse
 
 
 def process_video(video_path, detections_output="detections.json", sample_rate=1):
@@ -262,7 +226,7 @@ def process_video(video_path, detections_output="detections.json", sample_rate=1
             break
         
         if frame_idx % sample_rate == 0:
-            center, ellipse = detect_frisbee_legacy(frame)
+            center, area, ellipse = detect_frisbee(frame)
             detections.append({
                 'frame': frame_idx,
                 'pos_2d': center,
@@ -278,7 +242,7 @@ def process_video(video_path, detections_output="detections.json", sample_rate=1
                 'force': None,
                 'airborne': False,
                 'prediction': None,
-                'area': ellipse[1][0] * ellipse[1][1] * np.pi / 4 if ellipse else None,
+                'area': area,  # Use the area directly from detection
             })
         
         frame_idx += 1
