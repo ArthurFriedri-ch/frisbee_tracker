@@ -14,7 +14,7 @@ def find_action(detections, fps=30, mode=2):
         return 0, len(detections) - 1
     
     # Get positions
-    positions = [(d['frame'], d['pos_2d']) for d in detections if d['pos_2d']]
+    positions = [(d['frame'], d['pos_2d']) for d in detections if d['pos_2d'] is not None]
     if len(positions) < 10:
         return 0, len(detections) - 1
     

@@ -11,7 +11,7 @@ from detection import detect_frisbee
 from overlay import render_overlay
 
 mass = 0.130  # kg
-airborne_threshold = 20
+airborne_threshold = 10
 framerate = 30
 
 def main(video_path, ):
