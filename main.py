@@ -9,7 +9,6 @@ import numpy as np
 from analysis import analyse_trajectory
 from detection import detect_frisbee
 from overlay import render_overlay
-from transformations import init_camera
 
 mass = 0.130  # kg
 airborne_threshold = 20
@@ -120,7 +119,7 @@ def init_video(video_path):
     frame_height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     camera_matrix = np.array(calib_data["camera_matrix"])
     dist_coeffs = np.array(calib_data["distortion_coefficients"])
-    init_camera(camera_matrix)
+    # init_camera(camera_matrix)
     new_camera_matrix, roi = cv2.getOptimalNewCameraMatrix(camera_matrix, dist_coeffs,
                                                            (frame_width, frame_height), 1)
     map1, map2 = cv2.initUndistortRectifyMap(

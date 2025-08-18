@@ -30,7 +30,7 @@ def detect_frisbee(frame):
 
     # Create mask for pink
     mask = np.zeros(hsv.shape[:2], dtype=np.uint8)
-    for lower, upper in CYAN_RANGES:
+    for lower, upper in PINK_RANGES_2:
         mask |= cv2.inRange(hsv, np.array(lower), np.array(upper))
 
     # Clean mask
